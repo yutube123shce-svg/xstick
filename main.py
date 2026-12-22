@@ -19539,25 +19539,39 @@ def admin_input(t):
  pending=''
  say(OWNER,'✓ Сохранено. Для обновления клавиатуры — /start')
  panel()
+token=token.strip()
 class APIError(Exception):pass
 def api(method,files=None,upload_name='',**args):
- boundary=secrets.token_hex(16)
- data=bytearray()
- for name,value in args.items():
-  if not isinstance(value,str):value=json.dumps(value,ensure_ascii=False)
-  data.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
- for name,value in (files or {}).items():
-  filename=upload_name or name+'.tgs'
-  mime='application/octet-stream' if upload_name else 'application/x-tgsticker'
-  data.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n'.encode()+value+b'\r\n')
- data.extend(f'--{boundary}--\r\n'.encode())
- req=net.Request('https://api.telegram.org/bot'+token+'/'+method,bytes(data),{'Content-Type':'multipart/form-data; boundary='+boundary})
+ endpoint='https://api.telegram.org/bot'+token+'/'+method
+ if not args and not files:
+  req=net.Request(endpoint)
+ elif not files:
+  req=net.Request(endpoint,json.dumps(args,ensure_ascii=False).encode(),{'Content-Type':'application/json'})
+ else:
+  boundary=secrets.token_hex(16)
+  data=bytearray()
+  for name,value in args.items():
+   if not isinstance(value,str):value=json.dumps(value,ensure_ascii=False)
+   data.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+  for name,value in (files or {}).items():
+   filename=upload_name or name+'.tgs'
+   mime='application/octet-stream' if upload_name else 'application/x-tgsticker'
+   data.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n'.encode()+value+b'\r\n')
+  data.extend(f'--{boundary}--\r\n'.encode())
+  req=net.Request(endpoint,bytes(data),{'Content-Type':'multipart/form-data; boundary='+boundary})
  try:
-  with net.urlopen(req,timeout=44 if method=='getUpdates' else 15) as response:return json.load(response)['result']
+  with net.urlopen(req,timeout=44 if method=='getUpdates' else 20) as response:
+   result=json.load(response)
+   if result.get('ok'):return result['result']
+   code=result.get('error_code',0)
  except err.HTTPError as e:
-  try:desc=json.loads(e.read()).get('description','')
-  except Exception:desc=''
-  raise APIError(str(e.code)+' '+desc.replace(token,'***')) from None
+  code=e.code
+  try:result=json.loads(e.read())
+  except Exception:result={'description':'не получен JSON от Telegram, HTTP '+str(e.reason)}
+ except (OSError,ValueError) as e:
+  raise APIError(method+' • '+type(e).__name__) from None
+ desc=str(result.get('description') or 'ответ без описания').replace(token,'***')[:230]
+ raise APIError(f'{method} • HTTP {code} • {desc}')
 def say(uid,text):
  keys=([[dict(text='✦ Открыть мини-приложение',web_app=dict(url=url))]] if url else [])+[['Мои наборы','Помощь']]
  if uid==OWNER:keys.append(['⚙ Админ-панель'])
@@ -19638,14 +19652,16 @@ def main():
  server=http.ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),Server)
  threading.Thread(target=server.serve_forever,daemon=True).start()
  print('XTIC • автономная сборка •',len(designs),'шаблонов • порт',server.server_port,flush=True)
- offset=0;ready=False
+ offset=0;ready=False;delay=5;last_error=None
  while True:
   try:
    if not ready:
     bot=api('getMe')['username']
     if api('getWebhookInfo')['url']:api('deleteWebhook',drop_pending_updates=False)
     print('XTIC онлайн @'+bot,flush=True);ready=True
-   for update in api('getUpdates',offset=offset,timeout=25,allowed_updates=['message','callback_query']):
+   updates=api('getUpdates',offset=offset,timeout=25,allowed_updates=['message','callback_query'])
+   delay=5;last_error=None
+   for update in updates:
     offset=update['update_id']+1
     try:
      if 'message' in update:handle(update['message'])
@@ -19653,7 +19669,8 @@ def main():
     except Exception as e:
      db.rollback();print('Обработка:',str(e)[:180] if isinstance(e,APIError) else type(e).__name__,flush=True)
   except APIError as e:
-   print('Telegram:',e,flush=True);time.sleep(10)
+   if last_error!=str(e) or delay>=300:print('Telegram:',e,'• повтор через',delay,'сек.',flush=True)
+   last_error=str(e);time.sleep(delay);delay=min(300,delay*2)
   except Exception as e:
    print('Повтор подключения:',type(e).__name__,flush=True);time.sleep(5)
 if __name__=='__main__':main()
