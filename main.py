@@ -19469,7 +19469,11 @@ def init(path):
  CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
  CREATE TABLE IF NOT EXISTS totals(uid INTEGER,created INTEGER,items INTEGER);
  """)
- url=get('url',os.getenv('WEBAPP_URL','').strip()).rstrip('/')
+ default_url='https://bot-1797925659-7839-1wanttokisxd.bothost.tech'
+ if get('installed_domain')!=default_url:
+  put('url',default_url)
+  put('installed_domain',default_url)
+ url=get('url',default_url).rstrip('/')
 def get(k,fallback=''):
  row=db.execute('SELECT v FROM settings WHERE k=?',(k,)).fetchone()
  return row[0] if row else fallback
